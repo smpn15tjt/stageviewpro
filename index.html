@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>StageView Pro – Multi-Scene Video Display Controller</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* Layar utama 100% hitam pekat tanpa scrollbar atau elemen tersisa */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      background-color: #000000;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    /* Mode Acara (Live Show Mode): sembunyikan kursor mouse sepenuhnya */
+    body.live-mode,
+    body.live-mode * {
+      cursor: none !important;
+    }
+
+    /* Layer per Scene untuk transisi Cut / Crossfade mulus */
+    .scene-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      will-change: opacity;
+    }
+
+    .scene-layer.is-visible {
+      visibility: visible;
+    }
+
+    /* Item Video murni tanpa bingkai / kontrol */
+    .video-node {
+      position: absolute;
+      transform-origin: center center;
+      will-change: transform, left, top, width, height, opacity;
+      pointer-events: none;
+    }
+
+    .video-node video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* Overlay Mode Edit: 100% tersembunyi di luar Mode Edit */
+    .edit-overlay {
+      display: none;
+    }
+
+    #stage.edit-mode .scene-layer.is-active {
+      pointer-events: auto;
+    }
+
+    #stage.edit-mode .scene-layer.is-active .video-node {
+      pointer-events: auto;
+      cursor: move;
+    }
+
+    #stage.edit-mode .scene-layer.is-active .video-node .edit-overlay {
+      display: block;
+      position: absolute;
+      inset: 0;
+      border: 1.5px dashed rgba(255, 255, 255, 0.55);
+      pointer-events: none;
+      box-sizing: border-box;
+    }
+
+    #stage.edit-mode .scene-layer.is-active .video-node.is-selected .edit-overlay {
+      border: 2px dashed #38bdf8;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+    }
+
+    /* 8 Titik Resize Handle */
+    .resize-handle {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      background: #38bdf8;
+      border: 2px solid #09090b;
+      border-radius: 9999px;
+      pointer-events: auto;
+      z-index: 20;
+      transition: transform 0.1s ease;
+    }
+    .resize-handle:hover {
+      transform: scale(1.25);
+    }
+    .handle-nw { top: -7px; left: -7px; cursor: nwse-resize; }
+    .handle-n  { top: -7px; left: calc(50% - 7px); cursor: ns-resize; }
+    .handle-ne { top: -7px; right: -7px; cursor: nesw-resize; }
+    .handle-e  { top: calc(50% - 7px); right: -7px; cursor: ew-resize; }
+    .handle-se { bottom: -7px; right: -7px; cursor: nwse-resize; }
+    .handle-s  { bottom: -7px; left: calc(50% - 7px); cursor: ns-resize; }
+    .handle-sw { bottom: -7px; left: -7px; cursor: nesw-resize; }
+    .handle-w  { top: calc(50% - 7px); left: -7px; cursor: ew-resize; }
+
+    .edit-badge {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      background: rgba(9, 9, 11, 0.85);
+      color: #e4e4e7;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      pointer-events: none;
+      white-space: nowrap;
+      backdrop-filter: blur(4px);
+    }
+
+    /* Scrollbar halus di dalam popup */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+
+    /* Custom Range Slider */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.14);
+      height: 5px;
+      border-radius: 9999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      cursor: pointer;
+      border: 2px solid #09090b;
+    }
+  </style>
+</head>
+<body class="bg-black text-zinc-100">
+
+  <!-- LAYAR UTAMA: 100% Hitam Pekat & Frameless -->
+  <main id="stage" class="fixed inset-0 w-screen h-screen bg-black overflow-hidden"></main>
+
+  <!-- LAYER BLACKOUT (Pintasan B) -->
+  <div id="blackout-layer" class="fixed inset-0 z-[9900] bg-black pointer-events-none opacity-0 transition-opacity duration-300"></div>
+
+  <!-- OVERLAY DRAG & DROP FILE (Hanya muncul saat drag file di Mode Persiapan) -->
+  <div id="drop-overlay" class="fixed inset-0 z-[9950] hidden items-center justify-center bg-black/80 backdrop-blur-sm pointer-events-none">
+    <div class="border-2 border-dashed border-sky-400/80 rounded-2xl px-10 py-8 text-center bg-zinc-950/80">
+      <div class="text-sky-400 text-3xl mb-2">⬇</div>
+      <p class="text-base font-semibold text-white">Lepaskan file video ke Pustaka Media</p>
+      <p class="text-xs text-zinc-400 mt-1">Mendukung multi-file (.mp4, .webm, .mov) & relink otomatis konfigurasi JSON</p>
+    </div>
+  </div>
+
+  <!-- PETUNJUK AWAL MINIMAL (Hilang permanen setelah 3 detik) -->
+  <div id="startup-hint" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[9940] pointer-events-none transition-opacity duration-700 opacity-100">
+    <div class="px-4 py-2 rounded-full bg-zinc-900/75 border border-white/10 backdrop-blur-md text-xs text-zinc-300 tracking-wide whitespace-nowrap shadow-xl">
+      Klik kanan, klik ganda, atau tekan <span class="text-white font-semibold">M</span> untuk membuka Pengaturan
+    </div>
+  </div>
+
+  <!-- TOAST SEMENTARA (100% nonaktif saat Mode Acara) -->
+  <div id="toast-box" class="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none flex flex-col items-center gap-2"></div>
+
+  <!-- POPUP PENGATURAN BROADCAST UI (Satu-satunya antarmuka kontrol) -->
+  <div id="popup-backdrop" class="fixed inset-0 z-[9980] hidden bg-black/55 backdrop-blur-[2px]">
+    <div
+      id="settings-popup"
+      class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[96vw] max-w-[1280px] h-[90vh] flex flex-col rounded-2xl bg-zinc-950/95 border border-white/12 shadow-2xl backdrop-blur-xl overflow-hidden"
+    >
+      <!-- HEADER POPUP (Draggable) -->
+      <div id="popup-header" class="flex flex-wrap items-center justify-between gap-2 px-5 py-3 border-b border-white/10 bg-zinc-900/80 cursor-move select-none">
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]"></span>
+            <h1 class="text-sm sm:text-base font-bold text-white tracking-tight">StageView Pro</h1>
+          </div>
+          <span class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-md bg-white/8 text-zinc-400 border border-white/10">
+            Multi-Scene Video Controller
+          </span>
+          <span id="status-badge" class="text-[11px] px-2.5 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+            Mode Persiapan
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Export / Import JSON -->
+          <input id="json-import-input" type="file" accept=".json,application/json" class="hidden" />
+          <button id="btn-export-json" title="Simpan Konfigurasi JSON" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/12 border border-white/10 text-zinc-200 transition cursor-pointer">
+            ⬇ Export JSON
+          </button>
+          <button id="btn-import-json" title="Muat Konfigurasi JSON" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/12 border border-white/10 text-zinc-200 transition cursor-pointer">
+            ⬆ Import JSON
+          </button>
+
+          <div class="h-4 w-px bg-white/10 hidden sm:block"></div>
+
+          <!-- Mode Edit di Layar -->
+          <button id="btn-edit-stage" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-300 transition cursor-pointer">
+            ✎ Mode Edit Layar (E)
+          </button>
+
+          <!-- Fullscreen -->
+          <button id="btn-fullscreen" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/12 border border-white/10 text-zinc-200 transition cursor-pointer">
+            ⛶ Fullscreen (F)
+          </button>
+
+          <!-- Mulai Mode Acara -->
+          <button id="btn-start-live" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-lg shadow-emerald-500/20 transition cursor-pointer">
+            🔒 Mulai Mode Acara (Shift+L)
+          </button>
+
+          <!-- Tutup Popup -->
+          <button id="btn-close-popup" title="Tutup Popup (Esc)" class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- KONTEN 3 KOLOM UTAMA -->
+      <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+
+        <!-- KOLOM 1: DAFTAR SCENE & SHORTCUT (3 kolom) -->
+        <section class="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col min-h-0 bg-zinc-950/60">
+          <div class="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-zinc-900/40">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">1. Daftar Scene</span>
+            <button id="btn-add-scene" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500 hover:bg-sky-400 text-zinc-950 transition cursor-pointer">
+              + Scene
+            </button>
+          </div>
+
+          <!-- List Scene -->
+          <div id="scene-list" class="flex-1 overflow-y-auto custom-scroll p-2.5 space-y-1.5 max-h-48 lg:max-h-none"></div>
+
+          <!-- Pengaturan Scene Aktif (Nama, Shortcut, Transisi) -->
+          <div id="scene-settings-box" class="p-3.5 border-t border-white/10 bg-zinc-900/50 space-y-3">
+            <!-- Dirender dinamis oleh JS -->
+          </div>
+        </section>
+
+        <!-- KOLOM 2: VIDEO DALAM SCENE & PUSTAKA MEDIA (4 kolom) -->
+        <section class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col min-h-0 bg-zinc-950/40">
+          <!-- Bagian Atas: Video dalam Scene Aktif -->
+          <div class="flex-1 min-h-0 flex flex-col border-b border-white/10">
+            <div class="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-zinc-900/40">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">2. Video di Scene Aktif</span>
+              <div class="flex items-center gap-1">
+                <button id="btn-scene-play" title="Play Semua di Scene" class="px-2 py-0.5 rounded text-[11px] bg-white/8 hover:bg-white/15 text-zinc-200 cursor-pointer">▶</button>
+                <button id="btn-scene-pause" title="Pause Semua di Scene" class="px-2 py-0.5 rounded text-[11px] bg-white/8 hover:bg-white/15 text-zinc-200 cursor-pointer">⏸</button>
+                <button id="btn-scene-restart" title="Ulangi Semua dari 00:00" class="px-2 py-0.5 rounded text-[11px] bg-white/8 hover:bg-white/15 text-zinc-200 cursor-pointer">↺</button>
+              </div>
+            </div>
+            <div id="scene-video-list" class="flex-1 overflow-y-auto custom-scroll p-2.5 space-y-1.5 max-h-44 lg:max-h-none"></div>
+          </div>
+
+          <!-- Bagian Bawah: Pustaka Video (Media Pool) -->
+          <div class="flex-1 min-h-0 flex flex-col">
+            <div class="px-4 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 bg-zinc-900/40">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Pustaka Video</span>
+              <div class="flex items-center gap-1.5">
+                <input id="media-file-input" type="file" accept="video/*" multiple class="hidden" />
+                <button id="btn-upload-media" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-300 transition cursor-pointer">
+                  + File Lokal
+                </button>
+                <button id="btn-toggle-url" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/8 hover:bg-white/15 text-zinc-200 transition cursor-pointer">
+                  + URL
+                </button>
+              </div>
+            </div>
+
+            <!-- Input URL Tersembunyi -->
+            <div id="url-panel" class="hidden p-2.5 border-b border-white/10 bg-zinc-900/70">
+              <form id="url-form" class="flex gap-1.5">
+                <input
+                  id="url-input"
+                  type="url"
+                  required
+                  placeholder="https://example.com/video.mp4"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-400"
+                />
+                <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500 hover:bg-sky-400 text-zinc-950 cursor-pointer">
+                  Tambah
+                </button>
+              </form>
+            </div>
+
+            <div id="media-pool-list" class="flex-1 overflow-y-auto custom-scroll p-2.5 space-y-1.5 max-h-44 lg:max-h-none"></div>
+          </div>
+        </section>
+
+        <!-- KOLOM 3: INSPEKTOR PROPERTI VIDEO (5 kolom) -->
+        <section class="lg:col-span-5 flex flex-col min-h-0 bg-zinc-950/30">
+          <div class="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-zinc-900/40">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">3. Inspektor Properti Video</span>
+            <button id="btn-blackout-toggle" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 border border-white/15 text-zinc-200 transition cursor-pointer">
+              ⬛ Blackout (B)
+            </button>
+          </div>
+          <div id="video-inspector" class="flex-1 overflow-y-auto custom-scroll p-4">
+            <!-- Dirender dinamis saat item video di scene dipilih -->
+          </div>
+        </section>
+
+      </div>
+
+      <!-- FOOTER: PANDUAN SHORTCUT OPERATOR -->
+      <div class="px-5 py-2 border-t border-white/10 bg-zinc-900/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span><strong class="text-zinc-200">1–9 / Custom:</strong> Pindah Scene</span>
+          <span><strong class="text-zinc-200">B:</strong> Blackout</span>
+          <span><strong class="text-zinc-200">Space:</strong> Play/Pause</span>
+          <span><strong class="text-zinc-200">F:</strong> Fullscreen</span>
+          <span><strong class="text-zinc-200">E:</strong> Mode Edit</span>
+          <span><strong class="text-zinc-200">Shift+L:</strong> Mode Acara</span>
+          <span><strong class="text-zinc-200">Shift+M / Esc:</strong> Buka Pengaturan</span>
+        </div>
+        <span class="text-zinc-500">StageView Pro Broadcast Engine</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PEMILIH: GANTI SUMBER VIDEO DARI PUSTAKA -->
+  <div id="change-source-backdrop" class="fixed inset-0 z-[9990] hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-zinc-950 border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+      <!-- Header Modal -->
+      <div class="px-4 py-3 border-b border-white/10 bg-zinc-900/80 flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-white">Pilih Sumber Video dari Pustaka</h3>
+          <p class="text-[11px] text-zinc-400 mt-0.5">Posisi, ukuran, dan pengaturan pemutaran tetap dipertahankan 100%.</p>
+        </div>
+        <button id="btn-close-change-modal" title="Tutup" class="w-7 h-7 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <!-- Bar Pencarian & Upload Cepat -->
+      <div class="p-3 border-b border-white/10 bg-zinc-900/40 flex flex-wrap items-center gap-2">
+        <input
+          id="change-source-search"
+          type="text"
+          placeholder="Cari nama video di pustaka..."
+          class="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-sky-400"
+        />
+        <button id="btn-change-upload-local" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-300 transition cursor-pointer whitespace-nowrap">
+          + Upload File Lokal
+        </button>
+      </div>
+
+      <!-- Daftar Video Pustaka -->
+      <div id="change-source-list" class="flex-1 overflow-y-auto custom-scroll p-3 space-y-1.5">
+        <!-- Dirender dinamis oleh JS -->
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * StageView Pro – Multi-Scene Video Display Controller
+     * Arsitektur:
+     * - Media Pool menyimpan referensi video (Blob URL lokal atau URL eksternal) agar bisa dipakai ulang di banyak scene.
+     * - Setiap Scene dirender pada .scene-layer tersendiri di #stage untuk mendukung transisi Cut & Crossfade mulus.
+     * - Koordinat & ukuran video berbasis persentase (%) dari viewport agar responsif saat pindah ke proyektor / fullscreen.
+     * - Live Show Mode mematikan seluruh UI, toast, kursor, dan klik tidak sengaja, sambil menjaga shortcut operator tetap aktif secara senyap.
+     */
+
+    const RESERVED_KEYS = ['escape', ' ', 'b', 'f', 'e', 'm', 'l'];
+
+    const state = {
+      mediaPool: [], // { id, name, type: 'local'|'url', src, missing: boolean, aspectRatio: number }
+      scenes: [],    // { id, name, shortcut, transitionType: 'cut'|'fade', transitionDuration: number, items: [] }
+      activeSceneId: null,
+      selectedItemId: null,
+      isPopupOpen: false,
+      isEditMode: false,
+      isLiveMode: false,
+      isBlackout: false,
+      recordingShortcutSceneId: null,
+      changingSourceItemId: null,
+      nextId: 1,
+      fadeTimers: {},
+    };
+
+    // Referensi DOM
+    const stage = document.getElementById('stage');
+    const blackoutLayer = document.getElementById('blackout-layer');
+    const dropOverlay = document.getElementById('drop-overlay');
+    const startupHint = document.getElementById('startup-hint');
+    const toastBox = document.getElementById('toast-box');
+    const popupBackdrop = document.getElementById('popup-backdrop');
+    const settingsPopup = document.getElementById('settings-popup');
+    const popupHeader = document.getElementById('popup-header');
+    const statusBadge = document.getElementById('status-badge');
+
+    const sceneListEl = document.getElementById('scene-list');
+    const sceneSettingsBox = document.getElementById('scene-settings-box');
+    const sceneVideoListEl = document.getElementById('scene-video-list');
+    const mediaPoolListEl = document.getElementById('media-pool-list');
+    const videoInspectorEl = document.getElementById('video-inspector');
+
+    const mediaFileInput = document.getElementById('media-file-input');
+    const urlPanel = document.getElementById('url-panel');
+    const urlForm = document.getElementById('url-form');
+    const urlInput = document.getElementById('url-input');
+    const jsonImportInput = document.getElementById('json-import-input');
+    const btnStartLive = document.getElementById('btn-start-live');
+    const btnBlackoutToggle = document.getElementById('btn-blackout-toggle');
+    const changeSourceBackdrop = document.getElementById('change-source-backdrop');
+    const changeSourceSearch = document.getElementById('change-source-search');
+    const changeSourceListEl = document.getElementById('change-source-list');
+
+    // =========================================================================
+    // 1. INISIALISASI AWAL & PETUNJUK 4 DETIK
+    // =========================================================================
+    function init() {
+      // Buat 1 Scene default saat pertama kali dibuka
+      createScene('Scene 1', '1');
+      switchScene(state.scenes[0].id, true);
+
+      // Petunjuk awal hilang permanen setelah 4 detik
+      setTimeout(() => {
+        if (startupHint) {
+          startupHint.classList.remove('opacity-100');
+          startupHint.classList.add('opacity-0');
+          setTimeout(() => startupHint.remove(), 700);
+        }
+      }, 4000);
+    }
+
+    function genId(prefix) {
+      return `${prefix}-${state.nextId++}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function showToast(msg) {
+      // 100% senyap pada Mode Acara
+      if (state.isLiveMode) return;
+      const el = document.createElement('div');
+      el.className = 'px-4 py-2 rounded-full bg-zinc-900/95 border border-white/15 text-xs text-zinc-100 shadow-xl backdrop-blur-md transition-opacity duration-300 opacity-0';
+      el.textContent = msg;
+      toastBox.appendChild(el);
+      requestAnimationFrame(() => el.classList.replace('opacity-0', 'opacity-100'));
+      setTimeout(() => {
+        el.classList.replace('opacity-100', 'opacity-0');
+        setTimeout(() => el.remove(), 300);
+      }, 2200);
+    }
+
+    // =========================================================================
+    // 2. MANAJEMEN PUSTAKA VIDEO (MEDIA POOL)
+    // =========================================================================
+    function addLocalFiles(fileList) {
+      const files = Array.from(fileList || []).filter((f) => f.type.startsWith('video/'));
+      if (!files.length) return;
+
+      let addedCount = 0;
+      let relinkedCount = 0;
+
+      files.forEach((file) => {
+        // Cek apakah ada media yang sedang menunggu relink (hasil Import JSON) dengan nama file sama
+        const missingMatch = state.mediaPool.find(
+          (m) => m.type === 'local' && m.missing && m.name === file.name
+        );
+
+        const blobUrl = URL.createObjectURL(file);
+
+        if (missingMatch) {
+          missingMatch.src = blobUrl;
+          missingMatch.missing = false;
+          relinkedCount++;
+          updateMediaSrcAcrossScenes(missingMatch.id, blobUrl);
+        } else {
+          const mediaObj = {
+            id: genId('med'),
+            name: file.name,
+            type: 'local',
+            src: blobUrl,
+            missing: false,
+            aspectRatio: 16 / 9,
+          };
+          state.mediaPool.push(mediaObj);
+          addedCount++;
+        }
+      });
+
+      if (relinkedCount > 0 && addedCount > 0) {
+        showToast(`${addedCount} video ditambahkan, ${relinkedCount} video otomatis terhubung kembali.`);
+      } else if (relinkedCount > 0) {
+        showToast(`${relinkedCount} video dari konfigurasi JSON berhasil terhubung kembali.`);
+      } else if (addedCount > 0) {
+        showToast(`${addedCount} video ditambahkan ke Pustaka Media.`);
+      }
+
+      renderPopupUI();
+      if (state.changingSourceItemId) renderChangeSourceList();
+    }
+
+    function addUrlMedia(url) {
+      const cleanUrl = url.trim();
+      if (!cleanUrl) return;
+      const name = cleanUrl.split('/').pop().split('?')[0] || 'Video URL';
+      state.mediaPool.push({
+        id: genId('med'),
+        name,
+        type: 'url',
+        src: cleanUrl,
+        missing: false,
+        aspectRatio: 16 / 9,
+      });
+      showToast(`URL video "${name}" ditambahkan ke Pustaka.`);
+      renderPopupUI();
+    }
+
+    function removeMediaFromPool(mediaId) {
+      const idx = state.mediaPool.findIndex((m) => m.id === mediaId);
+      if (idx === -1) return;
+      const [removed] = state.mediaPool.splice(idx, 1);
+      if (removed.type === 'local' && removed.src) {
+        URL.revokeObjectURL(removed.src);
+      }
+      // Hapus juga semua item video di semua scene yang menggunakan media ini
+      state.scenes.forEach((sc) => {
+        sc.items = sc.items.filter((it) => {
+          if (it.mediaId === mediaId) {
+            const node = document.getElementById(it.id);
+            if (node) node.remove();
+            if (state.selectedItemId === it.id) state.selectedItemId = null;
+            return false;
+          }
+          return true;
+        });
+      });
+      renderPopupUI();
+    }
+
+    function updateMediaSrcAcrossScenes(mediaId, newSrc) {
+      state.scenes.forEach((sc) => {
+        sc.items.forEach((it) => {
+          if (it.mediaId === mediaId) {
+            const vidEl = document.querySelector(`#${it.id} video`);
+            if (vidEl) {
+              vidEl.src = newSrc;
+              if (sc.id === state.activeSceneId && it.autoplay && !state.isBlackout) {
+                vidEl.play().catch(() => {});
+              }
+            }
+          }
+        });
+      });
+    }
+
+    // =========================================================================
+    // 3. MANAJEMEN SCENE & SHORTCUT
+    // =========================================================================
+    function getNextDefaultShortcut() {
+      const defaults = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+      const used = new Set(state.scenes.map((s) => (s.shortcut || '').toLowerCase()));
+      for (const k of defaults) {
+        if (!used.has(k)) return k;
+      }
+      return '';
+    }
+
+    function createScene(name, shortcutOverride = null) {
+      const scene = {
+        id: genId('scn'),
+        name: name || `Scene ${state.scenes.length + 1}`,
+        shortcut: shortcutOverride !== null ? shortcutOverride : getNextDefaultShortcut(),
+        transitionType: 'fade', // 'cut' | 'fade'
+        transitionDuration: 450, // ms
+        items: [],
+      };
+      state.scenes.push(scene);
+      createSceneLayerDOM(scene);
+      return scene;
+    }
+
+    function duplicateScene(sceneId) {
+      const orig = state.scenes.find((s) => s.id === sceneId);
+      if (!orig) return;
+      const copy = createScene(`${orig.name} (Salinan)`);
+      copy.transitionType = orig.transitionType;
+      copy.transitionDuration = orig.transitionDuration;
+
+      orig.items.forEach((it) => {
+        const clonedItem = { ...it, id: genId('itm') };
+        copy.items.push(clonedItem);
+        createVideoNodeDOM(copy.id, clonedItem);
+      });
+
+      switchScene(copy.id);
+      renderPopupUI();
+      showToast(`Scene "${orig.name}" diduplikasi.`);
+    }
+
+    function deleteScene(sceneId) {
+      if (state.scenes.length <= 1) {
+        showToast('Minimal harus ada 1 Scene.');
+        return;
+      }
+      const idx = state.scenes.findIndex((s) => s.id === sceneId);
+      if (idx === -1) return;
+
+      const [removed] = state.scenes.splice(idx, 1);
+      const layer = document.getElementById(`layer-${removed.id}`);
+      if (layer) layer.remove();
+
+      if (state.activeSceneId === removed.id) {
+        const nextScene = state.scenes[Math.max(0, idx - 1)];
+        switchScene(nextScene.id, true);
+      }
+      renderPopupUI();
+    }
+
+    function createSceneLayerDOM(scene) {
+      const layer = document.createElement('div');
+      layer.id = `layer-${scene.id}`;
+      layer.className = 'scene-layer';
+      layer.dataset.sceneId = scene.id;
+      stage.appendChild(layer);
+    }
+
+    function getActiveScene() {
+      return state.scenes.find((s) => s.id === state.activeSceneId) || null;
+    }
+
+    /**
+     * Berpindah ke Scene target dengan transisi Cut atau Crossfade.
+     * Audio dari scene lama otomatis dijeda & dimute agar tidak bocor.
+     */
+    function switchScene(targetSceneId, instant = false) {
+      if (state.activeSceneId === targetSceneId && !instant) return;
+      const prevScene = getActiveScene();
+      const nextScene = state.scenes.find((s) => s.id === targetSceneId);
+      if (!nextScene) return;
+
+      state.activeSceneId = nextScene.id;
+      state.selectedItemId = nextScene.items.length ? nextScene.items[nextScene.items.length - 1].id : null;
+
+      const duration = instant || nextScene.transitionType === 'cut' ? 0 : Math.max(0, nextScene.transitionDuration);
+
+      // Siapkan layer scene baru
+      const nextLayer = document.getElementById(`layer-${nextScene.id}`);
+      if (nextLayer) {
+        clearTimeout(state.fadeTimers[nextScene.id]);
+        nextLayer.style.transition = duration > 0 ? `opacity ${duration}ms ease` : 'none';
+        nextLayer.style.zIndex = '2';
+        nextLayer.classList.add('is-visible', 'is-active');
+
+        // Mulai pemutaran video pada scene baru sesuai konfigurasi
+        nextScene.items.forEach((it) => {
+          const vidEl = document.querySelector(`#${it.id} video`);
+          if (!vidEl) return;
+          vidEl.muted = state.isBlackout ? true : it.muted;
+          vidEl.volume = it.volume;
+          vidEl.loop = it.loop;
+          vidEl.playbackRate = it.playbackRate;
+
+          if (it.entryMode === 'restart') {
+            try { vidEl.currentTime = 0; } catch (_) {}
+          }
+          if (it.autoplay && !state.isBlackout && it.visible) {
+            vidEl.play().catch(() => {
+              // Fallback autoplay jika browser blokir audio
+              vidEl.muted = true;
+              vidEl.play().catch(() => {});
+            });
+          } else if (!it.autoplay || state.isBlackout) {
+            vidEl.pause();
+          }
+        });
+
+        // Trigger animasi fade-in
+        if (duration > 0) {
+          nextLayer.style.opacity = '0';
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              nextLayer.style.opacity = '1';
+            });
+          });
+        } else {
+          nextLayer.style.opacity = '1';
+        }
+      }
+
+      // Tangani layer scene sebelumnya (fade out lalu pause & mute total)
+      if (prevScene && prevScene.id !== nextScene.id) {
+        const prevLayer = document.getElementById(`layer-${prevScene.id}`);
+        if (prevLayer) {
+          clearTimeout(state.fadeTimers[prevScene.id]);
+          prevLayer.classList.remove('is-active');
+          prevLayer.style.zIndex = '1';
+          prevLayer.style.transition = duration > 0 ? `opacity ${duration}ms ease` : 'none';
+          prevLayer.style.opacity = '0';
+
+          const stopPrevVideos = () => {
+            prevLayer.classList.remove('is-visible');
+            prevScene.items.forEach((it) => {
+              const vidEl = document.querySelector(`#${it.id} video`);
+              if (vidEl) {
+                vidEl.pause();
+                vidEl.muted = true;
+              }
+            });
+          };
+
+          if (duration > 0) {
+            state.fadeTimers[prevScene.id] = setTimeout(stopPrevVideos, duration + 30);
+          } else {
+            stopPrevVideos();
+          }
+        }
+      }
+
+      updateSelectedHighlight();
+      if (state.isPopupOpen) renderPopupUI();
+    }
+
+    // =========================================================================
+    // 4. VIDEO ITEM DALAM SCENE (TAMBAH, RENDER, PRESET, HAPUS)
+    // =========================================================================
+    function addMediaToActiveScene(mediaId) {
+      const scene = getActiveScene();
+      const media = state.mediaPool.find((m) => m.id === mediaId);
+      if (!scene || !media) return;
+
+      const maxZ = scene.items.reduce((acc, it) => Math.max(acc, it.zIndex), 0);
+      const item = {
+        id: genId('itm'),
+        mediaId: media.id,
+        x: 0,       // %
+        y: 0,       // %
+        w: 100,     // %
+        h: 100,     // %
+        lockAspect: false,
+        fit: 'cover', // 'cover' | 'contain' | 'fill'
+        zIndex: maxZ + 1,
+        rotation: 0,
+        opacity: 100,
+        flipH: false,
+        visible: true,
+        loop: true,
+        autoplay: true,
+        entryMode: 'restart', // 'restart' | 'resume'
+        volume: 1,
+        muted: false,
+        playbackRate: 1,
+      };
+
+      scene.items.push(item);
+      state.selectedItemId = item.id;
+      createVideoNodeDOM(scene.id, item);
+
+      // Putar jika scene sedang aktif
+      if (scene.id === state.activeSceneId && item.autoplay && !state.isBlackout) {
+        const vidEl = document.querySelector(`#${item.id} video`);
+        if (vidEl) {
+          vidEl.play().catch(() => {
+            item.muted = true;
+            vidEl.muted = true;
+            vidEl.play().catch(() => {});
+          });
+        }
+      }
+
+      renderPopupUI();
+      updateSelectedHighlight();
+    }
+
+    function createVideoNodeDOM(sceneId, item) {
+      const layer = document.getElementById(`layer-${sceneId}`);
+      if (!layer) return;
+
+      const media = state.mediaPool.find((m) => m.id === item.mediaId);
+      const node = document.createElement('div');
+      node.id = item.id;
+      node.className = 'video-node';
+      node.dataset.itemId = item.id;
+
+      const videoEl = document.createElement('video');
+      if (media && media.src) videoEl.src = media.src;
+      videoEl.playsInline = true;
+      videoEl.preload = 'auto';
+      videoEl.loop = item.loop;
+      videoEl.muted = sceneId === state.activeSceneId ? item.muted : true;
+      videoEl.volume = item.volume;
+      videoEl.playbackRate = item.playbackRate;
+
+      videoEl.addEventListener('loadedmetadata', () => {
+        if (media && videoEl.videoWidth && videoEl.videoHeight) {
+          media.aspectRatio = videoEl.videoWidth / videoEl.videoHeight;
+        }
+      });
+
+      // Overlay Mode Edit (100% hidden saat bukan Mode Edit)
+      const editOverlay = document.createElement('div');
+      editOverlay.className = 'edit-overlay';
+
+      const badge = document.createElement('div');
+      badge.className = 'edit-badge';
+      editOverlay.appendChild(badge);
+
+      ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].forEach((dir) => {
+        const h = document.createElement('div');
+        h.className = `resize-handle handle-${dir}`;
+        h.dataset.dir = dir;
+        editOverlay.appendChild(h);
+      });
+
+      node.appendChild(videoEl);
+      node.appendChild(editOverlay);
+      layer.appendChild(node);
+
+      attachEditInteractions(node, sceneId, item);
+      applyItemStyles(item);
+    }
+
+    function applyItemStyles(item) {
+      const node = document.getElementById(item.id);
+      if (!node) return;
+      const videoEl = node.querySelector('video');
+      const badge = node.querySelector('.edit-badge');
+
+      node.style.left = `${item.x}%`;
+      node.style.top = `${item.y}%`;
+      node.style.width = `${item.w}%`;
+      node.style.height = `${item.h}%`;
+      node.style.zIndex = item.zIndex;
+      node.style.opacity = item.opacity / 100;
+      node.style.display = item.visible ? 'block' : 'none';
+
+      const scaleX = item.flipH ? -1 : 1;
+      node.style.transform = `rotate(${item.rotation}deg) scaleX(${scaleX})`;
+
+      if (videoEl) {
+        videoEl.style.objectFit = item.fit;
+        videoEl.loop = item.loop;
+        videoEl.volume = item.volume;
+        videoEl.playbackRate = item.playbackRate;
+        // Hanya unmute jika scene ini aktif dan tidak blackout
+        const parentLayer = node.closest('.scene-layer');
+        const isActive = parentLayer && parentLayer.dataset.sceneId === state.activeSceneId;
+        videoEl.muted = isActive && !state.isBlackout ? item.muted : true;
+      }
+
+      if (badge) {
+        badge.textContent = `X:${item.x.toFixed(1)}% Y:${item.y.toFixed(1)}% • ${item.w.toFixed(1)}%×${item.h.toFixed(1)}%`;
+      }
+    }
+
+    function removeItemFromScene(itemId) {
+      const scene = getActiveScene();
+      if (!scene) return;
+      scene.items = scene.items.filter((it) => it.id !== itemId);
+      const node = document.getElementById(itemId);
+      if (node) node.remove();
+      if (state.selectedItemId === itemId) {
+        state.selectedItemId = scene.items.length ? scene.items[scene.items.length - 1].id : null;
+      }
+      renderPopupUI();
+      updateSelectedHighlight();
+    }
+
+    /**
+     * Membuka modal pemilih sumber video dari pustaka untuk item tertentu
+     */
+    function openChangeSourceModal(itemId) {
+      state.changingSourceItemId = itemId;
+      changeSourceSearch.value = '';
+      changeSourceBackdrop.classList.remove('hidden');
+      changeSourceBackdrop.classList.add('flex');
+      renderChangeSourceList();
+      setTimeout(() => changeSourceSearch.focus(), 50);
+    }
+
+    function closeChangeSourceModal() {
+      state.changingSourceItemId = null;
+      changeSourceBackdrop.classList.add('hidden');
+      changeSourceBackdrop.classList.remove('flex');
+    }
+
+    function renderChangeSourceList() {
+      const sc = getActiveScene();
+      const item = sc ? sc.items.find((it) => it.id === state.changingSourceItemId) : null;
+      if (!item) {
+        closeChangeSourceModal();
+        return;
+      }
+
+      const keyword = (changeSourceSearch.value || '').trim().toLowerCase();
+      const filtered = state.mediaPool.filter((m) =>
+        m.name.toLowerCase().includes(keyword)
+      );
+
+      if (filtered.length === 0) {
+        changeSourceListEl.innerHTML = `
+          <div class="text-center py-8 px-4 text-xs text-zinc-500">
+            ${state.mediaPool.length === 0
+              ? 'Pustaka Video masih kosong. Klik <strong>+ Upload File Lokal</strong> di atas untuk menambahkan video.'
+              : 'Tidak ada video yang cocok dengan pencarian Anda.'}
+          </div>
+        `;
+        return;
+      }
+
+      changeSourceListEl.innerHTML = '';
+      filtered.forEach((m) => {
+        const isCurrent = m.id === item.mediaId;
+        const row = document.createElement('div');
+        row.className = `px-3 py-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
+          isCurrent
+            ? 'bg-sky-500/15 border-sky-400/50 text-white'
+            : 'bg-white/[0.03] border-white/8 text-zinc-200 hover:bg-white/[0.08] cursor-pointer'
+        }`;
+
+        row.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-medium truncate">${escapeHtml(m.name)}</span>
+              ${isCurrent ? '<span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/25 text-sky-300 border border-sky-400/30">Aktif Saat Ini</span>' : ''}
+            </div>
+            <div class="text-[10px] mt-0.5 ${m.missing ? 'text-amber-400' : 'text-zinc-400'}">
+              ${m.missing ? '⚠ Menunggu upload ulang file' : (m.type === 'local' ? 'File Lokal' : 'URL Video')}
+            </div>
+          </div>
+          <button class="btn-pick-source px-3 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer shrink-0 ${
+            isCurrent
+              ? 'bg-white/10 text-zinc-300 hover:bg-white/15'
+              : 'bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold'
+          }">
+            ${isCurrent ? 'Dipilih' : 'Pilih'}
+          </button>
+        `;
+
+        row.onclick = () => {
+          changeItemMediaSource(item.id, m.id);
+        };
+        changeSourceListEl.appendChild(row);
+      });
+    }
+
+    /**
+     * Mengganti sumber video (mediaId) pada item di dalam scene secara real-time
+     * sambil mempertahankan 100% pengaturan tata letak dan pemutaran.
+     */
+    function changeItemMediaSource(itemId, newMediaId) {
+      const sc = getActiveScene();
+      if (!sc) return;
+      const item = sc.items.find((it) => it.id === itemId);
+      const newMedia = state.mediaPool.find((m) => m.id === newMediaId);
+      if (!item || !newMedia) return;
+
+      if (item.mediaId === newMediaId) {
+        closeChangeSourceModal();
+        return;
+      }
+
+      item.mediaId = newMedia.id;
+
+      // Perbarui src video langsung di DOM tanpa menghapus node agar layout tidak berkedip/reset
+      const vidEl = document.querySelector(`#${item.id} video`);
+      if (vidEl) {
+        vidEl.src = newMedia.src || '';
+        vidEl.loop = item.loop;
+        vidEl.volume = item.volume;
+        vidEl.playbackRate = item.playbackRate;
+
+        const isActiveScene = sc.id === state.activeSceneId;
+        vidEl.muted = isActiveScene && !state.isBlackout ? item.muted : true;
+
+        if (isActiveScene && item.autoplay && !state.isBlackout && item.visible) {
+          vidEl.play().catch(() => {
+            vidEl.muted = true;
+            vidEl.play().catch(() => {});
+          });
+        }
+      }
+
+      closeChangeSourceModal();
+      renderPopupUI();
+      showToast(`Sumber video diganti ke "${newMedia.name}".`);
+    }
+
+    function applyPreset(item, preset) {
+      const presets = {
+        full:   { x: 0,  y: 0,  w: 100, h: 100 },
+        left:   { x: 0,  y: 0,  w: 50,  h: 100 },
+        right:  { x: 50, y: 0,  w: 50,  h: 100 },
+        top:    { x: 0,  y: 0,  w: 100, h: 50 },
+        bottom: { x: 0,  y: 50, w: 100, h: 50 },
+        pip:    { x: 68, y: 68, w: 30,  h: 30 },
+        center: { x: 15, y: 15, w: 70,  h: 70 },
+      };
+      const p = presets[preset];
+      if (!p) return;
+      item.x = p.x;
+      item.y = p.y;
+      item.w = p.w;
+      item.h = p.h;
+      applyItemStyles(item);
+      renderInspector();
+    }
+
+    function updateSelectedHighlight() {
+      document.querySelectorAll('.video-node').forEach((el) => {
+        el.classList.toggle('is-selected', el.dataset.itemId === state.selectedItemId);
+      });
+    }
+
+    // =========================================================================
+    // 5. MODE EDIT LANGSUNG DI LAYAR (DRAG & 8-POINT RESIZE BERBASIS %)
+    // =========================================================================
+    function setEditMode(active) {
+      if (state.isLiveMode && active) return; // Tidak boleh edit di Live Mode
+      state.isEditMode = active;
+      if (active) {
+        stage.classList.add('edit-mode');
+        closePopup();
+        showToast('Mode Edit Aktif — Geser & ubah ukuran video. Tekan E atau klik kanan untuk selesai.');
+      } else {
+        stage.classList.remove('edit-mode');
+      }
+      updateSelectedHighlight();
+    }
+
+    function attachEditInteractions(node, sceneId, item) {
+      let mode = null;
+      let dir = null;
+      let startX = 0, startY = 0;
+      let origX = 0, origY = 0, origW = 0, origH = 0;
+
+      function getPt(e) {
+        if (e.touches && e.touches.length) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        return { x: e.clientX, y: e.clientY };
+      }
+
+      function onStart(e) {
+        if (!state.isEditMode || sceneId !== state.activeSceneId) return;
+        if (e.button === 2) return;
+        e.stopPropagation();
+
+        state.selectedItemId = item.id;
+        updateSelectedHighlight();
+
+        const pt = getPt(e);
+        startX = pt.x;
+        startY = pt.y;
+        origX = item.x;
+        origY = item.y;
+        origW = item.w;
+        origH = item.h;
+
+        if (e.target.classList.contains('resize-handle')) {
+          mode = 'resize';
+          dir = e.target.dataset.dir;
+        } else {
+          mode = 'drag';
+        }
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onEnd);
+        window.addEventListener('touchmove', onMove, { passive: false });
+        window.addEventListener('touchend', onEnd);
+      }
+
+      function onMove(e) {
+        if (!mode) return;
+        if (e.cancelable) e.preventDefault();
+        const pt = getPt(e);
+        const dxPct = ((pt.x - startX) / window.innerWidth) * 100;
+        const dyPct = ((pt.y - startY) / window.innerHeight) * 100;
+        const minPct = 5;
+
+        if (mode === 'drag') {
+          item.x = Number((origX + dxPct).toFixed(2));
+          item.y = Number((origY + dyPct).toFixed(2));
+        } else if (mode === 'resize') {
+          let nx = origX, ny = origY, nw = origW, nh = origH;
+
+          if (dir.includes('e')) nw = Math.max(minPct, origW + dxPct);
+          if (dir.includes('s')) nh = Math.max(minPct, origH + dyPct);
+          if (dir.includes('w')) {
+            nw = Math.max(minPct, origW - dxPct);
+            nx = origX + (origW - nw);
+          }
+          if (dir.includes('n')) {
+            nh = Math.max(minPct, origH - dyPct);
+            ny = origY + (origH - nh);
+          }
+
+          if (item.lockAspect && origH > 0) {
+            const ratioPct = origW / origH;
+            if (dir === 'n' || dir === 's') {
+              nw = nh * ratioPct;
+            } else {
+              nh = nw / ratioPct;
+              if (dir.includes('n')) ny = origY + (origH - nh);
+            }
+          }
+
+          item.x = Number(nx.toFixed(2));
+          item.y = Number(ny.toFixed(2));
+          item.w = Number(nw.toFixed(2));
+          item.h = Number(nh.toFixed(2));
+        }
+
+        applyItemStyles(item);
+      }
+
+      function onEnd() {
+        mode = null;
+        dir = null;
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onEnd);
+        window.removeEventListener('touchmove', onMove);
+        window.removeEventListener('touchend', onEnd);
+      }
+
+      node.addEventListener('mousedown', onStart);
+      node.addEventListener('touchstart', onStart, { passive: true });
+    }
+
+    // =========================================================================
+    // 6. MODE ACARA (LIVE SHOW MODE) & BLACKOUT
+    // =========================================================================
+    function enterLiveMode() {
+      state.isLiveMode = true;
+      state.isEditMode = false;
+      stage.classList.remove('edit-mode');
+      closePopup();
+      document.body.classList.add('live-mode');
+      // Bersihkan semua toast yang mungkin masih ada
+      toastBox.innerHTML = '';
+      updateStatusBadge();
+    }
+
+    function exitLiveModeTemporarilyForPopup() {
+      state.isLiveMode = false;
+      document.body.classList.remove('live-mode');
+      updateStatusBadge();
+      openPopup();
+    }
+
+    function toggleBlackout() {
+      state.isBlackout = !state.isBlackout;
+      const activeScene = getActiveScene();
+
+      if (state.isBlackout) {
+        blackoutLayer.classList.remove('opacity-0');
+        blackoutLayer.classList.add('opacity-100');
+        if (activeScene) {
+          activeScene.items.forEach((it) => {
+            const vidEl = document.querySelector(`#${it.id} video`);
+            if (vidEl) {
+              vidEl.pause();
+              vidEl.muted = true;
+            }
+          });
+        }
+      } else {
+        blackoutLayer.classList.remove('opacity-100');
+        blackoutLayer.classList.add('opacity-0');
+        if (activeScene) {
+          activeScene.items.forEach((it) => {
+            const vidEl = document.querySelector(`#${it.id} video`);
+            if (vidEl) {
+              vidEl.muted = it.muted;
+              if (it.autoplay && it.visible) vidEl.play().catch(() => {});
+            }
+          });
+        }
+      }
+
+      btnBlackoutToggle.className = state.isBlackout
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-red-500 text-white border border-red-400 transition cursor-pointer'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-medium bg-zinc-800 hover:bg-zinc-700 border border-white/15 text-zinc-200 transition cursor-pointer';
+    }
+
+    function updateStatusBadge() {
+      if (state.isLiveMode) {
+        statusBadge.textContent = 'LIVE SHOW MODE';
+        statusBadge.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+      } else {
+        statusBadge.textContent = 'Mode Persiapan';
+        statusBadge.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      }
+    }
+
+    // =========================================================================
+    // 7. POPUP & RENDER UI 3 KOLOM
+    // =========================================================================
+    function openPopup() {
+      if (state.isEditMode) setEditMode(false);
+      state.isPopupOpen = true;
+      state.recordingShortcutSceneId = null;
+      popupBackdrop.classList.remove('hidden');
+      renderPopupUI();
+    }
+
+    function closePopup() {
+      state.isPopupOpen = false;
+      state.recordingShortcutSceneId = null;
+      closeChangeSourceModal();
+      popupBackdrop.classList.add('hidden');
+    }
+
+    function renderPopupUI() {
+      renderSceneList();
+      renderSceneSettings();
+      renderSceneVideoList();
+      renderMediaPoolList();
+      renderInspector();
+    }
+
+    function renderSceneList() {
+      sceneListEl.innerHTML = '';
+      state.scenes.forEach((sc) => {
+        const isActive = sc.id === state.activeSceneId;
+        const btn = document.createElement('div');
+        btn.className = `px-3 py-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
+          isActive
+            ? 'bg-sky-500/15 border-sky-400/50 text-white'
+            : 'bg-white/[0.03] border-white/5 text-zinc-300 hover:bg-white/[0.07]'
+        }`;
+
+        btn.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-semibold truncate">${escapeHtml(sc.name)}</div>
+            <div class="text-[10px] text-zinc-400 mt-0.5">
+              ${sc.items.length} Video • ${sc.transitionType === 'cut' ? 'Cut' : `Fade ${sc.transitionDuration}ms`}
+            </div>
+          </div>
+          <span class="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold ${
+            sc.shortcut ? 'bg-zinc-800 text-sky-300 border border-white/15' : 'bg-white/5 text-zinc-500'
+          }">
+            ${sc.shortcut ? escapeHtml(sc.shortcut.toUpperCase()) : '—'}
+          </span>
+        `;
+        btn.onclick = () => switchScene(sc.id);
+        sceneListEl.appendChild(btn);
+      });
+    }
+
+    function renderSceneSettings() {
+      const sc = getActiveScene();
+      if (!sc) return;
+
+      const isRecording = state.recordingShortcutSceneId === sc.id;
+
+      sceneSettingsBox.innerHTML = `
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Pengaturan Scene</span>
+          <div class="flex items-center gap-1">
+            <button id="sc-dup" title="Duplikat Scene" class="px-2 py-1 rounded-md text-[11px] bg-white/8 hover:bg-white/15 text-zinc-200 cursor-pointer">Duplikat</button>
+            <button id="sc-del" title="Hapus Scene" class="px-2 py-1 rounded-md text-[11px] bg-red-500/15 hover:bg-red-500/25 text-red-300 cursor-pointer">Hapus</button>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div>
+            <label class="text-[11px] text-zinc-400 block mb-1">Nama Scene</label>
+            <input id="sc-name" type="text" value="${escapeHtml(sc.name)}" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400" />
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] text-zinc-400">Tombol Pintas</span>
+            <div class="flex items-center gap-1.5">
+              <button id="sc-record-key" class="px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer ${
+                isRecording
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 animate-pulse'
+                  : 'bg-zinc-950 border-white/15 text-sky-300 hover:border-sky-400'
+              }">
+                ${isRecording ? 'Tekan tombol...' : (sc.shortcut ? `Tombol: ${sc.shortcut.toUpperCase()}` : 'Rekam Tombol')}
+              </button>
+              ${sc.shortcut ? '<button id="sc-clear-key" title="Hapus Pintasan" class="px-1.5 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-zinc-400 cursor-pointer">✕</button>' : ''}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <div>
+              <label class="text-[11px] text-zinc-400 block mb-1">Transisi</label>
+              <select id="sc-trans-type" class="w-full px-2 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400">
+                <option value="cut" ${sc.transitionType === 'cut' ? 'selected' : ''}>Cut (Instan)</option>
+                <option value="fade" ${sc.transitionType === 'fade' ? 'selected' : ''}>Crossfade</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-zinc-400 block mb-1">Durasi (${sc.transitionDuration}ms)</label>
+              <input id="sc-trans-dur" type="range" min="0" max="1500" step="50" value="${sc.transitionDuration}" ${sc.transitionType === 'cut' ? 'disabled' : ''} class="w-full mt-1.5" />
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('sc-dup').onclick = () => duplicateScene(sc.id);
+      document.getElementById('sc-del').onclick = () => deleteScene(sc.id);
+      document.getElementById('sc-name').oninput = (e) => {
+        sc.name = e.target.value;
+        renderSceneList();
+      };
+      document.getElementById('sc-record-key').onclick = () => {
+        state.recordingShortcutSceneId = isRecording ? null : sc.id;
+        renderSceneSettings();
+      };
+      const clearKeyBtn = document.getElementById('sc-clear-key');
+      if (clearKeyBtn) {
+        clearKeyBtn.onclick = () => {
+          sc.shortcut = '';
+          renderPopupUI();
+        };
+      }
+      document.getElementById('sc-trans-type').onchange = (e) => {
+        sc.transitionType = e.target.value;
+        renderSceneList();
+        renderSceneSettings();
+      };
+      document.getElementById('sc-trans-dur').oninput = (e) => {
+        sc.transitionDuration = Number(e.target.value);
+        renderSceneList();
+        renderSceneSettings();
+      };
+    }
+
+    function renderSceneVideoList() {
+      const sc = getActiveScene();
+      if (!sc || sc.items.length === 0) {
+        sceneVideoListEl.innerHTML = `
+          <div class="text-center py-6 px-3 text-xs text-zinc-500">
+            Scene ini masih kosong.<br/>Klik tombol <strong class="text-zinc-300">+ Tambah ke Scene</strong> pada Pustaka Video di bawah.
+          </div>
+        `;
+        return;
+      }
+
+      sceneVideoListEl.innerHTML = '';
+      const sorted = [...sc.items].sort((a, b) => b.zIndex - a.zIndex);
+      sorted.forEach((it) => {
+        const media = state.mediaPool.find((m) => m.id === it.mediaId);
+        const isSelected = it.id === state.selectedItemId;
+        const row = document.createElement('div');
+        row.className = `px-3 py-2 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer ${
+          isSelected
+            ? 'bg-sky-500/15 border-sky-400/50 text-white'
+            : 'bg-white/[0.03] border-white/5 text-zinc-300 hover:bg-white/[0.07]'
+        }`;
+        row.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-medium truncate">${escapeHtml(media ? media.name : 'Media Hilang')}</div>
+            <div class="text-[10px] text-zinc-400 mt-0.5">
+              Layer ${it.zIndex} • ${Math.round(it.w)}%×${Math.round(it.h)}% ${it.visible ? '' : '• Tersembunyi'}
+            </div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button class="btn-change-item px-2 py-1 rounded-md text-[10px] font-medium bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/25 cursor-pointer" title="Ganti Sumber Video dari Pustaka">Change</button>
+            <button class="btn-del-item px-2 py-1 rounded-md text-[10px] bg-red-500/15 hover:bg-red-500/30 text-red-300 cursor-pointer" title="Hapus dari Scene">✕</button>
+          </div>
+        `;
+        row.onclick = (e) => {
+          if (e.target.classList.contains('btn-change-item')) {
+            e.stopPropagation();
+            state.selectedItemId = it.id;
+            renderSceneVideoList();
+            renderInspector();
+            updateSelectedHighlight();
+            openChangeSourceModal(it.id);
+            return;
+          }
+          if (e.target.classList.contains('btn-del-item')) {
+            removeItemFromScene(it.id);
+            return;
+          }
+          state.selectedItemId = it.id;
+          renderSceneVideoList();
+          renderInspector();
+          updateSelectedHighlight();
+        };
+        sceneVideoListEl.appendChild(row);
+      });
+    }
+
+    function renderMediaPoolList() {
+      if (state.mediaPool.length === 0) {
+        mediaPoolListEl.innerHTML = `
+          <div class="text-center py-6 px-3 text-xs text-zinc-500">
+            Pustaka masih kosong.<br/>Upload file lokal, tambah URL, atau seret file video langsung ke layar.
+          </div>
+        `;
+        return;
+      }
+
+      mediaPoolListEl.innerHTML = '';
+      state.mediaPool.forEach((m) => {
+        const row = document.createElement('div');
+        row.className = 'px-3 py-2 rounded-xl bg-white/[0.03] border border-white/8 flex items-center justify-between gap-2';
+        row.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-medium text-zinc-200 truncate">${escapeHtml(m.name)}</div>
+            <div class="text-[10px] mt-0.5 ${m.missing ? 'text-amber-400' : 'text-zinc-400'}">
+              ${m.missing ? '⚠ Menunggu upload ulang file' : (m.type === 'local' ? 'File Lokal' : 'URL Video')}
+            </div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button class="btn-use-media px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 cursor-pointer">+ Scene</button>
+            <button class="btn-rm-media px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-red-500/25 text-zinc-400 hover:text-red-300 cursor-pointer" title="Hapus dari Pustaka">✕</button>
+          </div>
+        `;
+        row.querySelector('.btn-use-media').onclick = () => addMediaToActiveScene(m.id);
+        row.querySelector('.btn-rm-media').onclick = () => removeMediaFromPool(m.id);
+        mediaPoolListEl.appendChild(row);
+      });
+    }
+
+    function renderInspector() {
+      const sc = getActiveScene();
+      const item = sc ? sc.items.find((it) => it.id === state.selectedItemId) : null;
+      if (!item) {
+        videoInspectorEl.innerHTML = `
+          <div class="h-full flex flex-col items-center justify-center text-center py-12 text-zinc-500">
+            <p class="text-sm font-medium text-zinc-300">Belum Ada Video Dipilih</p>
+            <p class="text-xs mt-1 max-w-xs">Pilih video pada daftar "Video di Scene Aktif" untuk mengatur posisi, preset layout, mode tampilan, dan pemutaran.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const media = state.mediaPool.find((m) => m.id === item.mediaId);
+
+      videoInspectorEl.innerHTML = `
+        <div class="space-y-4">
+          <!-- Info Video & Layer -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold text-white truncate max-w-xs">${escapeHtml(media ? media.name : 'Video')}</h2>
+              <p class="text-[11px] text-zinc-400">Layer Z-Index: ${item.zIndex}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="insp-change-source" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/30 text-sky-300 transition cursor-pointer">⇄ Change</button>
+              <button id="insp-z-down" class="px-2 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/15 border border-white/10 cursor-pointer">↓ Layer</button>
+              <button id="insp-z-up" class="px-2 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/15 border border-white/10 cursor-pointer">↑ Layer</button>
+              <button id="insp-vis" class="px-2 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/15 border border-white/10 cursor-pointer">${item.visible ? '👁 Tampil' : '🚫 Sembunyi'}</button>
+            </div>
+          </div>
+
+          <!-- Preset Layout Cepat -->
+          <div>
+            <span class="text-[11px] font-medium text-zinc-400 block mb-1.5">Preset Posisi & Ukuran Cepat</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button data-preset="full" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Fullscreen 100%</button>
+              <button data-preset="left" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Kiri 50%</button>
+              <button data-preset="right" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Kanan 50%</button>
+              <button data-preset="top" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Atas 50%</button>
+              <button data-preset="bottom" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Bawah 50%</button>
+              <button data-preset="pip" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">PiP Kanan Bawah</button>
+              <button data-preset="center" class="btn-preset px-2.5 py-1 rounded-lg text-[11px] bg-white/8 hover:bg-sky-500/25 hover:text-sky-300 cursor-pointer">Tengah 70%</button>
+            </div>
+          </div>
+
+          <!-- Posisi & Ukuran (%) -->
+          <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-zinc-200">Posisi & Ukuran (%)</span>
+              <label class="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                <input id="insp-lock" type="checkbox" ${item.lockAspect ? 'checked' : ''} class="accent-sky-400 cursor-pointer" />
+                <span>Kunci Rasio</span>
+              </label>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div>
+                <label class="text-[11px] text-zinc-400 block mb-1">X (%)</label>
+                <input id="insp-x" type="number" step="0.5" value="${item.x}" class="w-full px-2 py-1 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-zinc-400 block mb-1">Y (%)</label>
+                <input id="insp-y" type="number" step="0.5" value="${item.y}" class="w-full px-2 py-1 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-zinc-400 block mb-1">Lebar (%)</label>
+                <input id="insp-w" type="number" step="0.5" min="5" value="${item.w}" class="w-full px-2 py-1 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white" />
+              </div>
+              <div>
+                <label class="text-[11px] text-zinc-400 block mb-1">Tinggi (%)</label>
+                <input id="insp-h" type="number" step="0.5" min="5" value="${item.h}" class="w-full px-2 py-1 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode Tampilan -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="text-[11px] text-zinc-400 block mb-1">Object Fit</label>
+              <select id="insp-fit" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white">
+                <option value="cover" ${item.fit === 'cover' ? 'selected' : ''}>Cover (Penuh)</option>
+                <option value="contain" ${item.fit === 'contain' ? 'selected' : ''}>Contain (Utuh)</option>
+                <option value="fill" ${item.fit === 'fill' ? 'selected' : ''}>Fill (Regang)</option>
+              </select>
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-zinc-400">Rotasi</span>
+                <span id="insp-rot-val" class="text-zinc-200">${item.rotation}°</span>
+              </div>
+              <input id="insp-rot" type="range" min="0" max="360" value="${item.rotation}" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-zinc-400">Opasitas</span>
+                <span id="insp-opa-val" class="text-zinc-200">${item.opacity}%</span>
+              </div>
+              <input id="insp-opa" type="range" min="0" max="100" value="${item.opacity}" class="w-full" />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-4">
+            <label class="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input id="insp-flip" type="checkbox" ${item.flipH ? 'checked' : ''} class="accent-sky-400 cursor-pointer" />
+              <span>Mirror / Flip Horizontal</span>
+            </label>
+          </div>
+
+          <!-- Mode Pemutaran -->
+          <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+            <span class="text-xs font-medium text-zinc-200 block">Mode Pemutaran dalam Scene</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="text-[11px] text-zinc-400 block mb-1">Saat Scene Aktif</label>
+                <select id="insp-entry" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-white/15 text-xs text-white">
+                  <option value="restart" ${item.entryMode === 'restart' ? 'selected' : ''}>Mulai dari 00:00</option>
+                  <option value="resume" ${item.entryMode === 'resume' ? 'selected' : ''}>Lanjutkan posisi terakhir</option>
+                </select>
+              </div>
+              <div class="flex flex-wrap items-center gap-3 pt-4">
+                <label class="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                  <input id="insp-auto" type="checkbox" ${item.autoplay ? 'checked' : ''} class="accent-sky-400 cursor-pointer" />
+                  <span>Autoplay</span>
+                </label>
+                <label class="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                  <input id="insp-loop" type="checkbox" ${item.loop ? 'checked' : ''} class="accent-sky-400 cursor-pointer" />
+                  <span>Loop</span>
+                </label>
+                <label class="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                  <input id="insp-mute" type="checkbox" ${item.muted ? 'checked' : ''} class="accent-sky-400 cursor-pointer" />
+                  <span>Mute</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-zinc-400">Volume</span>
+                  <span id="insp-vol-val" class="text-zinc-200">${Math.round(item.volume * 100)}%</span>
+                </div>
+                <input id="insp-vol" type="range" min="0" max="1" step="0.01" value="${item.volume}" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                  <span class="text-zinc-400">Kecepatan Putar</span>
+                  <span id="insp-rate-val" class="text-zinc-200">${item.playbackRate}x</span>
+                </div>
+                <input id="insp-rate" type="range" min="0.25" max="2" step="0.25" value="${item.playbackRate}" class="w-full" />
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      bindInspectorEvents(item);
+    }
+
+    function bindInspectorEvents(item) {
+      document.getElementById('insp-change-source').onclick = () => {
+        openChangeSourceModal(item.id);
+      };
+      document.getElementById('insp-z-up').onclick = () => {
+        item.zIndex += 1;
+        applyItemStyles(item);
+        renderSceneVideoList();
+        renderInspector();
+      };
+      document.getElementById('insp-z-down').onclick = () => {
+        item.zIndex = Math.max(1, item.zIndex - 1);
+        applyItemStyles(item);
+        renderSceneVideoList();
+        renderInspector();
+      };
+      document.getElementById('insp-vis').onclick = () => {
+        item.visible = !item.visible;
+        applyItemStyles(item);
+        renderSceneVideoList();
+        renderInspector();
+      };
+
+      document.querySelectorAll('.btn-preset').forEach((btn) => {
+        btn.onclick = () => applyPreset(item, btn.dataset.preset);
+      });
+
+      document.getElementById('insp-lock').onchange = (e) => { item.lockAspect = e.target.checked; };
+      document.getElementById('insp-x').oninput = (e) => { item.x = Number(e.target.value) || 0; applyItemStyles(item); };
+      document.getElementById('insp-y').oninput = (e) => { item.y = Number(e.target.value) || 0; applyItemStyles(item); };
+      document.getElementById('insp-w').oninput = (e) => {
+        const prevW = item.w || 1;
+        item.w = Math.max(5, Number(e.target.value) || 5);
+        if (item.lockAspect) {
+          item.h = Number((item.h * (item.w / prevW)).toFixed(2));
+          document.getElementById('insp-h').value = item.h;
+        }
+        applyItemStyles(item);
+      };
+      document.getElementById('insp-h').oninput = (e) => {
+        const prevH = item.h || 1;
+        item.h = Math.max(5, Number(e.target.value) || 5);
+        if (item.lockAspect) {
+          item.w = Number((item.w * (item.h / prevH)).toFixed(2));
+          document.getElementById('insp-w').value = item.w;
+        }
+        applyItemStyles(item);
+      };
+
+      document.getElementById('insp-fit').onchange = (e) => { item.fit = e.target.value; applyItemStyles(item); };
+      document.getElementById('insp-rot').oninput = (e) => {
+        item.rotation = Number(e.target.value);
+        document.getElementById('insp-rot-val').textContent = `${item.rotation}°`;
+        applyItemStyles(item);
+      };
+      document.getElementById('insp-opa').oninput = (e) => {
+        item.opacity = Number(e.target.value);
+        document.getElementById('insp-opa-val').textContent = `${item.opacity}%`;
+        applyItemStyles(item);
+      };
+      document.getElementById('insp-flip').onchange = (e) => { item.flipH = e.target.checked; applyItemStyles(item); };
+      document.getElementById('insp-entry').onchange = (e) => { item.entryMode = e.target.value; };
+      document.getElementById('insp-auto').onchange = (e) => { item.autoplay = e.target.checked; };
+      document.getElementById('insp-loop').onchange = (e) => { item.loop = e.target.checked; applyItemStyles(item); };
+      document.getElementById('insp-mute').onchange = (e) => { item.muted = e.target.checked; applyItemStyles(item); };
+      document.getElementById('insp-vol').oninput = (e) => {
+        item.volume = Number(e.target.value);
+        document.getElementById('insp-vol-val').textContent = `${Math.round(item.volume * 100)}%`;
+        applyItemStyles(item);
+      };
+      document.getElementById('insp-rate').oninput = (e) => {
+        item.playbackRate = Number(e.target.value);
+        document.getElementById('insp-rate-val').textContent = `${item.playbackRate}x`;
+        applyItemStyles(item);
+      };
+    }
+
+    // =========================================================================
+    // 8. EXPORT & IMPORT KONFIGURASI JSON
+    // =========================================================================
+    function exportConfigJSON() {
+      const payload = {
+        app: 'StageView Pro',
+        version: 1,
+        mediaPool: state.mediaPool.map((m) => ({
+          id: m.id,
+          name: m.name,
+          type: m.type,
+          src: m.type === 'url' ? m.src : '',
+          aspectRatio: m.aspectRatio,
+        })),
+        scenes: state.scenes,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `stageview-pro-config.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Konfigurasi Scene berhasil di-export ke JSON.');
+    }
+
+    function importConfigJSON(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = JSON.parse(e.target.result);
+          if (!Array.isArray(data.scenes) || !Array.isArray(data.mediaPool)) {
+            showToast('Format file JSON tidak valid.');
+            return;
+          }
+
+          // Bersihkan stage & blob lama
+          state.mediaPool.forEach((m) => {
+            if (m.type === 'local' && m.src) URL.revokeObjectURL(m.src);
+          });
+          stage.innerHTML = '';
+
+          // Muat Media Pool (file lokal ditandai missing hingga di-upload ulang)
+          state.mediaPool = data.mediaPool.map((m) => ({
+            ...m,
+            missing: m.type === 'local',
+          }));
+
+          // Muat Scenes & bangun DOM
+          state.scenes = data.scenes;
+          state.scenes.forEach((sc) => {
+            createSceneLayerDOM(sc);
+            sc.items.forEach((it) => createVideoNodeDOM(sc.id, it));
+          });
+
+          if (state.scenes.length > 0) {
+            switchScene(state.scenes[0].id, true);
+          } else {
+            createScene('Scene 1', '1');
+            switchScene(state.scenes[0].id, true);
+          }
+
+          renderPopupUI();
+          showToast('Konfigurasi dimuat! Upload ulang file lokal jika diperlukan.');
+        } catch (err) {
+          showToast('Gagal membaca file JSON.');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // =========================================================================
+    // 9. KONTROL TOMBOL POPUP & EVENT LISTENERS
+    // =========================================================================
+    document.getElementById('btn-close-popup').onclick = closePopup;
+    document.getElementById('btn-close-change-modal').onclick = closeChangeSourceModal;
+    document.getElementById('btn-change-upload-local').onclick = () => mediaFileInput.click();
+    changeSourceSearch.oninput = renderChangeSourceList;
+    changeSourceBackdrop.addEventListener('mousedown', (e) => {
+      if (e.target === changeSourceBackdrop) closeChangeSourceModal();
+    });
+    document.getElementById('btn-add-scene').onclick = () => {
+      const sc = createScene();
+      switchScene(sc.id);
+      renderPopupUI();
+    };
+    document.getElementById('btn-edit-stage').onclick = () => setEditMode(!state.isEditMode);
+    document.getElementById('btn-fullscreen').onclick = toggleFullscreen;
+    btnStartLive.onclick = enterLiveMode;
+    btnBlackoutToggle.onclick = toggleBlackout;
+
+    document.getElementById('btn-export-json').onclick = exportConfigJSON;
+    document.getElementById('btn-import-json').onclick = () => jsonImportInput.click();
+    jsonImportInput.onchange = (e) => {
+      if (e.target.files && e.target.files[0]) {
+        importConfigJSON(e.target.files[0]);
+        jsonImportInput.value = '';
+      }
+    };
+
+    // Upload media lokal & URL
+    document.getElementById('btn-upload-media').onclick = () => mediaFileInput.click();
+    mediaFileInput.onchange = (e) => {
+      addLocalFiles(e.target.files);
+      mediaFileInput.value = '';
+    };
+    document.getElementById('btn-toggle-url').onclick = () => {
+      urlPanel.classList.toggle('hidden');
+      if (!urlPanel.classList.contains('hidden')) urlInput.focus();
+    };
+    urlForm.onsubmit = (e) => {
+      e.preventDefault();
+      addUrlMedia(urlInput.value);
+      urlInput.value = '';
+      urlPanel.classList.add('hidden');
+    };
+
+    // Kontrol pemutaran serentak untuk Scene aktif
+    function playActiveSceneAll() {
+      const sc = getActiveScene();
+      if (!sc || state.isBlackout) return;
+      sc.items.forEach((it) => {
+        const v = document.querySelector(`#${it.id} video`);
+        if (v && it.visible) v.play().catch(() => {});
+      });
+    }
+    function pauseActiveSceneAll() {
+      const sc = getActiveScene();
+      if (!sc) return;
+      sc.items.forEach((it) => {
+        const v = document.querySelector(`#${it.id} video`);
+        if (v) v.pause();
+      });
+    }
+    function restartActiveSceneAll() {
+      const sc = getActiveScene();
+      if (!sc) return;
+      sc.items.forEach((it) => {
+        const v = document.querySelector(`#${it.id} video`);
+        if (v) {
+          v.currentTime = 0;
+          if (!state.isBlackout && it.visible) v.play().catch(() => {});
+        }
+      });
+    }
+    function togglePlayPauseActiveScene() {
+      const sc = getActiveScene();
+      if (!sc || state.isBlackout) return;
+      const vids = sc.items.map((it) => document.querySelector(`#${it.id} video`)).filter(Boolean);
+      const anyPlaying = vids.some((v) => !v.paused);
+      if (anyPlaying) pauseActiveSceneAll();
+      else playActiveSceneAll();
+    }
+
+    document.getElementById('btn-scene-play').onclick = playActiveSceneAll;
+    document.getElementById('btn-scene-pause').onclick = pauseActiveSceneAll;
+    document.getElementById('btn-scene-restart').onclick = restartActiveSceneAll;
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    // Klik di luar popup menutup popup
+    popupBackdrop.addEventListener('mousedown', (e) => {
+      if (e.target === popupBackdrop) closePopup();
+    });
+
+    // Drag jendela popup dari header
+    (function enablePopupDrag() {
+      let dragging = false, sx = 0, sy = 0, il = 0, it = 0;
+      popupHeader.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button')) return;
+        dragging = true;
+        const rect = settingsPopup.getBoundingClientRect();
+        settingsPopup.style.transform = 'none';
+        settingsPopup.style.left = `${rect.left}px`;
+        settingsPopup.style.top = `${rect.top}px`;
+        sx = e.clientX; sy = e.clientY; il = rect.left; it = rect.top;
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        settingsPopup.style.left = `${il + (e.clientX - sx)}px`;
+        settingsPopup.style.top = `${it + (e.clientY - sy)}px`;
+      });
+      window.addEventListener('mouseup', () => { dragging = false; });
+    })();
+
+    // =========================================================================
+    // 10. INTERAKSI LAYAR & SHORTCUT KEYBOARD GLOBAL
+    // =========================================================================
+    // Klik kanan: Buka popup HANYA saat Mode Persiapan
+    window.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (state.isLiveMode) return;
+      if (state.isEditMode) setEditMode(false);
+      if (state.isPopupOpen) closePopup();
+      else openPopup();
+    });
+
+    // Klik ganda: Buka popup HANYA saat Mode Persiapan & tidak sedang Edit
+    stage.addEventListener('dblclick', () => {
+      if (state.isLiveMode || state.isEditMode || state.isPopupOpen) return;
+      openPopup();
+    });
+
+    // Long-press di layar sentuh untuk membuka popup pada Mode Persiapan
+    let longPressTimer = null;
+    stage.addEventListener('touchstart', () => {
+      if (state.isLiveMode || state.isEditMode || state.isPopupOpen) return;
+      longPressTimer = setTimeout(() => {
+        openPopup();
+      }, 600);
+    }, { passive: true });
+    stage.addEventListener('touchend', () => clearTimeout(longPressTimer));
+    stage.addEventListener('touchmove', () => clearTimeout(longPressTimer));
+
+    // Keyboard Global
+    window.addEventListener('keydown', (e) => {
+      // 0. Jika modal Change Source sedang terbuka, Escape menutup modal terlebih dahulu
+      if (state.changingSourceItemId) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeChangeSourceModal();
+        }
+        return;
+      }
+
+      // 1. Jika sedang merekam shortcut tombol untuk Scene
+      if (state.recordingShortcutSceneId) {
+        e.preventDefault();
+        if (e.key === 'Escape') {
+          state.recordingShortcutSceneId = null;
+          renderSceneSettings();
+          return;
+        }
+        const keyLower = e.key.toLowerCase();
+        if (['shift', 'control', 'alt', 'meta'].includes(keyLower)) return;
+
+        if (RESERVED_KEYS.includes(keyLower)) {
+          showToast(`Tombol "${e.key.toUpperCase()}" dicadangkan untuk sistem.`);
+          return;
+        }
+
+        const conflict = state.scenes.find(
+          (s) => s.id !== state.recordingShortcutSceneId && (s.shortcut || '').toLowerCase() === keyLower
+        );
+        if (conflict) {
+          showToast(`Bentrok! Tombol "${e.key.toUpperCase()}" sudah dipakai oleh "${conflict.name}".`);
+          return;
+        }
+
+        const targetSc = state.scenes.find((s) => s.id === state.recordingShortcutSceneId);
+        if (targetSc) targetSc.shortcut = e.key;
+        state.recordingShortcutSceneId = null;
+        renderPopupUI();
+        return;
+      }
+
+      const tag = document.activeElement?.tagName;
+      const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const keyLower = e.key.toLowerCase();
+
+      // Escape: Tutup Mode Edit / Tutup Popup / Keluar Live Mode ke Popup
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (state.isLiveMode) {
+          exitLiveModeTemporarilyForPopup();
+        } else if (state.isEditMode) {
+          setEditMode(false);
+        } else if (state.isPopupOpen) {
+          closePopup();
+        } else {
+          openPopup();
+        }
+        return;
+      }
+
+      // Shift + M: Buka Pengaturan (aman dari Live Mode)
+      if (e.shiftKey && keyLower === 'm') {
+        e.preventDefault();
+        if (state.isLiveMode) exitLiveModeTemporarilyForPopup();
+        else if (state.isPopupOpen) closePopup();
+        else openPopup();
+        return;
+      }
+
+      // Shift + L: Mulai Mode Acara
+      if (e.shiftKey && keyLower === 'l' && !isTyping) {
+        e.preventDefault();
+        if (!state.isLiveMode) enterLiveMode();
+        return;
+      }
+
+      if (isTyping) return;
+
+      // Pintasan Operator Global (Aktif di Live Mode & Persiapan)
+      if (keyLower === 'b') {
+        e.preventDefault();
+        toggleBlackout();
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlayPauseActiveScene();
+        return;
+      }
+      if (keyLower === 'f') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      // Pintasan Khusus Mode Persiapan
+      if (!state.isLiveMode) {
+        if (keyLower === 'm' || e.key === 'Tab') {
+          e.preventDefault();
+          if (state.isPopupOpen) closePopup();
+          else openPopup();
+          return;
+        }
+        if (keyLower === 'e') {
+          e.preventDefault();
+          setEditMode(!state.isEditMode);
+          return;
+        }
+      }
+
+      // Pintasan Pindah Scene (Senyap & Instan)
+      const matchedScene = state.scenes.find(
+        (s) => s.shortcut && s.shortcut.toLowerCase() === keyLower
+      );
+      if (matchedScene) {
+        e.preventDefault();
+        switchScene(matchedScene.id);
+      }
+    });
+
+    // =========================================================================
+    // 11. DRAG & DROP FILE VIDEO (NONAKTIF SAAT MODE ACARA)
+    // =========================================================================
+    let dragCounter = 0;
+
+    window.addEventListener('dragenter', (e) => {
+      if (state.isLiveMode) return;
+      e.preventDefault();
+      dragCounter++;
+      dropOverlay.classList.remove('hidden');
+      dropOverlay.classList.add('flex');
+    });
+
+    window.addEventListener('dragover', (e) => {
+      if (state.isLiveMode) return;
+      e.preventDefault();
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      if (state.isLiveMode) return;
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        dropOverlay.classList.add('hidden');
+        dropOverlay.classList.remove('flex');
+      }
+    });
+
+    window.addEventListener('drop', (e) => {
+      if (state.isLiveMode) return;
+      e.preventDefault();
+      dragCounter = 0;
+      dropOverlay.classList.add('hidden');
+      dropOverlay.classList.remove('flex');
+      if (e.dataTransfer?.files) addLocalFiles(e.dataTransfer.files);
+    });
+
+    // Jalankan inisialisasi
+    init();
+  </script>
+</body>
+</html>
